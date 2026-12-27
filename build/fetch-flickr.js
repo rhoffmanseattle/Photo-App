@@ -103,6 +103,19 @@ async function main() {
   // Disambiguate slug collisions (rare but possible)
   dedupeSlugs(collections);
 
+  // 2b. Fetch the whole public photostream and add any photo that isn't in
+  //     an album. The live home grid (netlify/functions/home-recent.mjs)
+  //     links to every public photo, so each one needs a permalink page.
+  const streamPhotos = await fetchAllPublicPhotos();
+  const loosePhotoIds = []; // photos in no album, newest upload first
+  for (const ph of streamPhotos) {
+    const id = String(ph.id);
+    if (photoMap.has(id)) continue;
+    photoMap.set(id, normalizePhoto(ph, null));
+    loosePhotoIds.push(id);
+  }
+  console.log(`[fetch] public photostream: ${streamPhotos.length} photos, ${loosePhotoIds.length} not in any album`);
+
   // 3. Fetch EXIF for each unique photo, with concurrency limit
   const allPhotos = Array.from(photoMap.values());
   console.log(`[fetch] EXIF for ${allPhotos.length} unique photos (concurrency ${EXIF_CONCURRENCY})`);
@@ -171,7 +184,7 @@ async function main() {
   console.log(`[stats] ${stats.totalPhotos} photos, ${formatBytes(stats.totalBytes)}, ${stats.cameraCounts.length} cameras`);
 
   // 9. Render pages
-  await renderSite({ photoIndex, allPhotos, collections, cameras, stats });
+  await renderSite({ photoIndex, allPhotos, collections, loosePhotoIds, cameras, stats });
 
   // 10. Copy assets
   await copyDir(ASSETS_SRC, path.join(DIST, "assets"));
@@ -401,6 +414,31 @@ async function flickr(method, params = {}) {
   return data;
 }
 
+// Extra fields requested for every photo, whether it comes from an album or
+// the photostream, so normalizePhoto sees the same shape either way.
+const PHOTO_EXTRAS =
+  "description,date_taken,date_upload,owner_name,tags,geo,o_dims," +
+  "url_t,url_s,url_m,url_l,url_h,url_k,url_3k,url_4k,url_5k,url_6k,url_o";
+
+async function fetchAllPublicPhotos() {
+  const out = [];
+  let page = 1;
+  // eslint-disable-next-line no-constant-condition
+  while (true) {
+    const r = await flickr("flickr.people.getPublicPhotos", {
+      user_id: USER_ID,
+      page,
+      per_page: 500,
+      extras: PHOTO_EXTRAS,
+    });
+    const stream = r.photos || {};
+    out.push(...(stream.photo || []));
+    if (page >= (stream.pages || 1)) break;
+    page += 1;
+  }
+  return out;
+}
+
 async function fetchAllAlbumPhotos(photosetId) {
   const out = [];
   let page = 1;
@@ -412,9 +450,7 @@ async function fetchAllAlbumPhotos(photosetId) {
       page,
       per_page: 500,
       privacy_filter: 1, // public only
-      extras:
-        "description,date_taken,date_upload,owner_name,tags,geo,o_dims," +
-        "url_t,url_s,url_m,url_l,url_h,url_k,url_3k,url_4k,url_5k,url_6k,url_o",
+      extras: PHOTO_EXTRAS,
     });
     const photoset = r.photoset || {};
     const photos = photoset.photo || [];
@@ -425,6 +461,7 @@ async function fetchAllAlbumPhotos(photosetId) {
   return out;
 }
 
+// album is null for photos that aren't in any album.
 function normalizePhoto(p, album) {
   const title = p.title || "";
   const desc = (p.description && p.description._content) || "";
@@ -464,8 +501,8 @@ function normalizePhoto(p, album) {
       medium: p.height_m && p.width_m ? { w: +p.width_m, h: +p.height_m } : null,
       original: p.height_o && p.width_o ? { w: +p.width_o, h: +p.height_o } : null,
     },
-    primaryCollectionId: album.id,
-    allCollectionIds: [album.id],
+    primaryCollectionId: album ? album.id : null,
+    allCollectionIds: album ? [album.id] : [],
     exif: {},
     location: "",
     collectionTitle: "",
@@ -520,7 +557,7 @@ function extractExif(exifResp) {
 
 // --- Renderer ------------------------------------------------------
 
-async function renderSite({ photoIndex, allPhotos, collections, cameras, stats }) {
+async function renderSite({ photoIndex, allPhotos, collections, loosePhotoIds, cameras, stats }) {
   // Sort photos by Flickr upload timestamp (newest first) for the homepage.
   // This is what readers experience as "recent" — when something appeared on
   // the site — not when the shutter clicked. Archive uploads (a 2018 photo
@@ -619,7 +656,25 @@ async function renderSite({ photoIndex, allPhotos, collections, cameras, stats }
       photoCount++;
     }
   }
-  console.log(`[render] /p/{id}/ (${photoCount} pages)`);
+
+  // Photos in no album: same page, but the back link goes home and
+  // prev/next plus the lightbox step through the other loose photos.
+  const loosePhotos = loosePhotoIds.map((id) => photoIndex[id]).filter(Boolean);
+  for (let i = 0; i < loosePhotos.length; i++) {
+    const p = loosePhotos[i];
+    await writeFile(
+      path.join(DIST, "p", p.id, "index.html"),
+      renderPhoto({
+        photo: p,
+        collection: null,
+        prev: loosePhotos[i - 1] || null,
+        next: loosePhotos[i + 1] || null,
+        albumPhotos: loosePhotos,
+      }),
+    );
+    photoCount++;
+  }
+  console.log(`[render] /p/{id}/ (${photoCount} pages, ${loosePhotos.length} without an album)`);
 
   // Camera group pages
   await ensureDir(path.join(DIST, "g"));
