@@ -12,7 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { slugify, formatBytes, proxyImageUrls, unproxyImage } from "./templates/_partials.js";
-import { renderHome, renderHomeTile, HOME_INITIAL_COUNT, HOME_BATCH_SIZE } from "./templates/home.js";
+import { renderHome, renderHomeTile, homeSortKey, HOME_INITIAL_COUNT, HOME_BATCH_SIZE } from "./templates/home.js";
 import { lightboxItem } from "./templates/_partials.js";
 import { renderCollectionsIndex } from "./templates/collections-index.js";
 import { renderCollection } from "./templates/collection.js";
@@ -574,7 +574,7 @@ async function renderSite({ photoIndex, allPhotos, collections, loosePhotoIds, c
 
   // The home template slices internally: first HOME_INITIAL_COUNT
   // tiles render server-side, anything beyond comes from the JSON
-  // below via /assets/home-infinite.js as the user scrolls.
+  // below via /assets/home-live.js as the user scrolls.
   await writeFile(
     path.join(DIST, "index.html"),
     renderHome({ photos: sortedRecent, buildTime }),
@@ -582,25 +582,26 @@ async function renderSite({ photoIndex, allPhotos, collections, loosePhotoIds, c
   const initialOnHome = Math.min(sortedRecent.length, HOME_INITIAL_COUNT);
   console.log(`[render] / (${initialOnHome} of ${sortedRecent.length} photos initial)`);
 
-  // Data file feeding the home-infinite.js client. Holds only the
-  // photos beyond HOME_INITIAL_COUNT; aligned arrays of pre-rendered
+  // Fallback data file for home-live.js when the live function is down.
+  // Same shape as the function's response: every photo (the client needs
+  // the full list to re-sort), as aligned arrays of pre-rendered
   // tile HTML and lightbox metadata so the client renders by string
   // append (no client-side templating drift) and registers each new
   // tile with PhotoSwipe in one shot.
-  const remaining = sortedRecent.slice(HOME_INITIAL_COUNT);
   const homeRecent = {
     initialCount: HOME_INITIAL_COUNT,
     batchSize: HOME_BATCH_SIZE,
     total: sortedRecent.length,
-    tiles: remaining.map(renderHomeTile),
-    lightbox: remaining.map((p) => lightboxItem(p)),
+    tiles: sortedRecent.map(renderHomeTile),
+    lightbox: sortedRecent.map((p) => lightboxItem(p)),
+    dates: sortedRecent.map(homeSortKey),
   };
   await ensureDir(path.join(DIST, "data"));
   await writeFile(
     path.join(DIST, "data", "home-recent.json"),
     JSON.stringify(homeRecent),
   );
-  console.log(`[render] /data/home-recent.json (${remaining.length} additional)`);
+  console.log(`[render] /data/home-recent.json (${sortedRecent.length} photos)`);
 
   // RSS feed of recent photos (mirrors home page sort, separate cap).
   await writeFile(

@@ -8,7 +8,7 @@ export const HOME_BATCH_SIZE = 30;
 
 // Recent grid: most recent N photos across all collections. The first
 // HOME_INITIAL_COUNT are rendered server-side; anything beyond is
-// loaded by /assets/home-infinite.js as the user scrolls.
+// loaded by /assets/home-live.js as the user scrolls.
 //
 // `photos` is the *full* sorted-recent list; we slice here so the
 // build script can pass a single array and reuse it for the data
@@ -34,7 +34,10 @@ export function renderHome({ photos, buildTime }) {
 
   const body = `<div class="shell">
   ${header()}
-  <p class="section-label">recent</p>
+  <div class="grid-bar">
+    <p class="section-label" data-home-label>recent</p>
+    ${initialPhotos.length ? sortControls() : ""}
+  </div>
   <ul class="photo-grid photo-grid--dense"
       data-pswp-gallery
       data-home-grid
@@ -59,6 +62,24 @@ ${initialPhotos.length ? `<script src="/assets/home-live.js" defer></script>` : 
 ${body}
 </body>
 </html>`;
+}
+
+// Sort controls. Rendered invisible (space reserved, so nothing jumps) and
+// revealed by /assets/home-live.js once it has the full photo list, since
+// sorting can't work without it.
+function sortControls() {
+  return `<div class="grid-sort" role="group" aria-label="Sort photos" data-home-sort>
+      <span class="grid-sort__label" aria-hidden="true">sort by</span>
+      <button type="button" data-sort-by="added" aria-pressed="true">date added</button>
+      <button type="button" data-sort-by="taken" aria-pressed="false">date taken</button>
+      <button type="button" class="grid-sort__order" data-sort-order>newest first ↓</button>
+    </div>`;
+}
+
+// Sort keys for one photo, shipped alongside tiles/lightbox in the home
+// payload: [upload time (unix seconds), "YYYY-MM-DD HH:MM:SS" taken].
+export function homeSortKey(p) {
+  return [parseInt(p.dateUpload || "0", 10) || 0, p.dateTaken || ""];
 }
 
 // Exported so the build script can render tiles into the JSON shipped

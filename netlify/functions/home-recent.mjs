@@ -21,14 +21,17 @@
 // call per photo). The static build still carries full EXIF; live-appended
 // photos pick it up on the next rebuild.
 
-import { renderHomeTile, HOME_INITIAL_COUNT, HOME_BATCH_SIZE } from "../../build/templates/home.js";
+import { renderHomeTile, homeSortKey, HOME_INITIAL_COUNT, HOME_BATCH_SIZE } from "../../build/templates/home.js";
 import { lightboxItem, proxyImageUrls } from "../../build/templates/_partials.js";
 
 const API_KEY = process.env.FLICKR_API_KEY;
 const USER_ID = process.env.FLICKR_USER_ID;
 
-// Recent photostream cap. A personal portfolio comfortably fits in one page.
+// Flickr's maximum page size. We fetch every page, because sorting oldest
+// first needs the whole photostream. MAX_PAGES is a safety stop that keeps
+// the response under Netlify's 6 MB function limit.
 const PER_PAGE = 500;
+const MAX_PAGES = 6;
 
 const REST = "https://api.flickr.com/services/rest/";
 
@@ -57,6 +60,8 @@ export async function handler() {
       // AND drive infinite scroll from a single response.
       tiles: sorted.map(renderHomeTile),
       lightbox: sorted.map((p) => lightboxItem(p)),
+      // [uploaded, taken] per photo, aligned with tiles, for client sorting.
+      dates: sorted.map(homeSortKey),
     };
 
     return {
@@ -75,17 +80,33 @@ export async function handler() {
   }
 }
 
-// One call to the public photostream with all the extras the tile + lightbox
+// The full public photostream: page 1 tells us how many pages exist, the
+// rest are fetched in parallel. Deduped by id in case an upload shifts the
+// pages mid-fetch.
+async function fetchRecentPhotos() {
+  const first = await fetchPage(1);
+  const pages = Math.min(first.pages || 1, MAX_PAGES);
+  const rest = await Promise.all(
+    Array.from({ length: pages - 1 }, (_, i) => fetchPage(i + 2)),
+  );
+  const byId = new Map();
+  for (const page of [first, ...rest]) {
+    for (const p of page.photo || []) byId.set(p.id, p);
+  }
+  return [...byId.values()].map(normalize);
+}
+
+// One page of the public photostream with all the extras the tile + lightbox
 // templates need. getPublicPhotos returns the user's full public stream,
 // which is the natural "recent" universe for the home page.
-async function fetchRecentPhotos() {
+async function fetchPage(page) {
   const params = new URLSearchParams({
     method: "flickr.people.getPublicPhotos",
     api_key: API_KEY,
     user_id: USER_ID,
     extras: "description,date_upload,date_taken,url_t,url_s,url_m,url_l,url_o",
     per_page: String(PER_PAGE),
-    page: "1",
+    page: String(page),
     format: "json",
     nojsoncallback: "1",
   });
@@ -95,8 +116,7 @@ async function fetchRecentPhotos() {
   const data = await res.json();
   if (data.stat !== "ok") throw new Error(`Flickr stat ${data.stat}: ${data.message || ""}`);
 
-  const list = (data.photos && data.photos.photo) || [];
-  return list.map(normalize);
+  return data.photos || {};
 }
 
 // Shape a raw Flickr photo into the subset of the build's normalized photo

@@ -197,6 +197,72 @@ button {
   margin: 0 0 1rem;
 }
 
+/* --- Home grid bar: section label + sort controls ----------- */
+
+.grid-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 1.5rem;
+  margin-bottom: 1rem;
+}
+
+.grid-bar .section-label {
+  margin: 0;
+}
+
+/* Hidden until home-live.js has the data to sort; space is reserved. */
+.grid-sort {
+  visibility: hidden;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 1rem;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  letter-spacing: 0.05em;
+  color: var(--ink-soft);
+}
+
+.grid-sort.is-ready {
+  visibility: visible;
+}
+
+.grid-sort__label {
+  color: var(--ink-faint);
+}
+
+.grid-sort button {
+  padding: 0.375rem 0;
+  text-underline-offset: 0.3em;
+}
+
+.grid-sort button:hover,
+.grid-sort button[aria-pressed="true"] {
+  color: var(--ink);
+}
+
+.grid-sort button[aria-pressed="true"] {
+  text-decoration: underline;
+}
+
+.grid-sort__order {
+  margin-left: 0.5rem;
+  min-width: 15ch;
+  text-align: right;
+}
+
+@media (max-width: 720px) {
+  .grid-sort__label {
+    display: none;
+  }
+
+  .grid-sort__order {
+    margin-left: 0;
+  }
+}
+
 /* --- Photo grid (home, collection, camera) ------------------
    Masonry via CSS multi-column. Photos display at their natural
    aspect ratio. Items flow column-by-column. On mobile (one
